@@ -2,7 +2,6 @@ package remotewrite
 
 import (
 	"cmp"
-	"fmt"
 	"maps"
 	"regexp"
 	"slices"
@@ -10,9 +9,9 @@ import (
 	"strings"
 
 	"github.com/prometheus/prometheus/model/labels"
-	"github.com/prometheus/prometheus/promql/parser"
 	cooprometheusv1 "github.com/rhobs/obo-prometheus-operator/pkg/apis/monitoring/v1"
 	cooprometheusv1alpha1 "github.com/rhobs/obo-prometheus-operator/pkg/apis/monitoring/v1alpha1"
+	"github.com/stolostron/multicluster-observability-addon/internal/metrics/validation"
 	"k8s.io/utils/ptr"
 )
 
@@ -28,9 +27,9 @@ func Transpile(scrapeConfig *cooprometheusv1alpha1.ScrapeConfig, agent *cooprome
 
 	parsedSelectors := make([][]*labels.Matcher, 0, len(matchersList))
 	for _, mStr := range matchersList {
-		matchers, err := parser.ParseMetricSelector(mStr)
+		matchers, err := validation.ParseMetricSelector(mStr)
 		if err != nil {
-			return nil, fmt.Errorf("failed to parse metric selector %q: %w", mStr, err)
+			return nil, err
 		}
 		if len(matchers) > 0 {
 			parsedSelectors = append(parsedSelectors, matchers)

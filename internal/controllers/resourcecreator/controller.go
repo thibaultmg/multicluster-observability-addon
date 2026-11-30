@@ -71,6 +71,12 @@ var hostedClusterPredicate = predicate.Funcs{
 	GenericFunc: func(e event.GenericEvent) bool { return false },
 }
 
+var specChanged = builder.WithPredicates(predicate.Or(
+	predicate.GenerationChangedPredicate{},
+	predicate.LabelChangedPredicate{},
+	predicate.AnnotationChangedPredicate{},
+))
+
 var partOfMCOALabelSelector = labels.SelectorFromSet(labels.Set{
 	addoncfg.PartOfK8sLabelKey: addoncfg.Name,
 })
@@ -95,8 +101,8 @@ func SetupWithManager(mgr ctrl.Manager, logger logr.Logger) error {
 		Watches(&hyperv1.HostedCluster{}, r.enqueueAODC(), builder.WithPredicates(hostedClusterPredicate)).
 		// Trigger reconciliations if the metrics configuration resources change
 		Watches(&cooprometheusv1alpha1.PrometheusAgent{}, r.enqueueForMCOAOwnedResources()).
-		Watches(&cooprometheusv1alpha1.ScrapeConfig{}, r.enqueueForMCOControlledResources()).
-		Watches(&prometheusv1.PrometheusRule{}, r.enqueueForMCOControlledResources()).
+		Watches(&cooprometheusv1alpha1.ScrapeConfig{}, r.enqueueForMCOControlledResources(), specChanged).
+		Watches(&prometheusv1.PrometheusRule{}, r.enqueueForMCOControlledResources(), specChanged).
 		// Trigger reconciliations if right-sizing ConfigMaps change
 		Watches(&corev1.ConfigMap{}, r.enqueueAODC(), rsConfigMapPredicate).
 		Complete(r)

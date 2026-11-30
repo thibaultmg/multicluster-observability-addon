@@ -138,6 +138,9 @@ func GetCacheOptions() cache.Options {
 			&addonv1beta1.ClusterManagementAddOn{}: {
 				Field: fields.SelectorFromSet(fields.Set{"metadata.name": Name}),
 			},
+			&addonv1beta1.ManagedClusterAddOn{}: {
+				Field: fields.SelectorFromSet(fields.Set{"metadata.name": Name}),
+			},
 			&cooprometheusv1alpha1.PrometheusAgent{}: {
 				Namespaces: map[string]cache.Config{
 					InstallNamespace: {},

@@ -77,6 +77,26 @@ var (
 		},
 		[]string{"cluster", "result"},
 	)
+
+	// ConfigValidationResources tracks current count of metrics configuration resources by group, resource, and validation result.
+	ConfigValidationResources = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Subsystem: Subsystem,
+			Name:      "config_validation_resources",
+			Help:      "Current count of metrics configuration resources by group, resource, and validation result.",
+		},
+		[]string{"group", "resource", "result"},
+	)
+
+	// ConfigValidationStatusWritesSkippedTotal counts skipped status writes on metrics configuration resources.
+	ConfigValidationStatusWritesSkippedTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Subsystem: Subsystem,
+			Name:      "config_validation_status_writes_skipped_total",
+			Help:      "Total count of skipped status writes on metrics configuration resources.",
+		},
+		[]string{"group", "resource", "reason"},
+	)
 )
 
 func init() {
@@ -86,5 +106,7 @@ func init() {
 		HealthCheckStatus,
 		HealthCheckFailures,
 		ClusterReconcileTotal,
+		ConfigValidationResources,
+		ConfigValidationStatusWritesSkippedTotal,
 	)
 }

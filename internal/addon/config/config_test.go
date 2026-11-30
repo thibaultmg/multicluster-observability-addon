@@ -18,10 +18,11 @@ func TestGetCacheOptions_Structure(t *testing.T) {
 
 	require.NotNil(t, opts.DefaultTransform, "DefaultTransform must be configured")
 	require.NotNil(t, opts.ByObject, "ByObject must be configured")
-	assert.Len(t, opts.ByObject, 3, "ByObject should contain exactly 3 object types")
+	assert.Len(t, opts.ByObject, 4, "ByObject should contain exactly 4 object types")
 
 	var aodcByObj *cache.ByObject
 	var cmaoByObj *cache.ByObject
+	var mcaoByObj *cache.ByObject
 	var promAgentByObj *cache.ByObject
 
 	for obj, cfg := range opts.ByObject {
@@ -32,6 +33,9 @@ func TestGetCacheOptions_Structure(t *testing.T) {
 		case *addonv1beta1.ClusterManagementAddOn:
 			cfgCopy := cfg
 			cmaoByObj = &cfgCopy
+		case *addonv1beta1.ManagedClusterAddOn:
+			cfgCopy := cfg
+			mcaoByObj = &cfgCopy
 		case *cooprometheusv1alpha1.PrometheusAgent:
 			cfgCopy := cfg
 			promAgentByObj = &cfgCopy
@@ -57,6 +61,16 @@ func TestGetCacheOptions_Structure(t *testing.T) {
 		"Field selector should not match different addon names")
 	assert.Empty(t, cmaoByObj.Namespaces,
 		"ClusterManagementAddOn is cluster-scoped and must not set Namespaces")
+
+	// Verify ManagedClusterAddOn scoping
+	require.NotNil(t, mcaoByObj, "ByObject must contain ManagedClusterAddOn")
+	require.NotNil(t, mcaoByObj.Field, "ManagedClusterAddOn should have a field selector")
+	assert.True(t, mcaoByObj.Field.Matches(fields.Set{"metadata.name": Name}),
+		"Field selector should match addon name %s", Name)
+	assert.False(t, mcaoByObj.Field.Matches(fields.Set{"metadata.name": "other-addon"}),
+		"Field selector should not match different addon names")
+	assert.Empty(t, mcaoByObj.Namespaces,
+		"ManagedClusterAddOn field-selected cache must not restrict Namespaces")
 
 	// Verify PrometheusAgent scoping and managedFields preservation via custom Transform
 	require.NotNil(t, promAgentByObj, "ByObject must contain PrometheusAgent")

@@ -170,3 +170,147 @@ sequenceDiagram
     AddonManager->>ManifestWork: Re-enables deployCOOResources (restores prometheus-operator)
     EndpointOp->>ManagedCluster: Re-applies full CRD schemas
 ```
+
+---
+
+## Configuration Validation & Status Reporting
+
+MCOA performs hub-side syntactic validation on custom metrics collection configurations (`ScrapeConfig` and `PrometheusRule`). This ensures misconfigurations are detected immediately at the hub layer while avoiding silent failures on spoke clusters.
+
+### Core Architecture & Guarantees
+
+1. **Flag Only, Never Reject**:
+   Validation never blocks resources from syncing or running on spoke clusters. Syntactically invalid configurations continue flowing down to the spoke Work Agent. MCOA flags errors on resource status conditions so operators can identify and fix issues without interrupting existing pipelines.
+2. **Per-Resource Workload Bindings**:
+   Validation results are written to `status.bindings[].conditions[]` (`type: Accepted`) on `monitoring.rhobs/scrapeconfigs` and `prometheusrules`. Each binding maps the configuration to the corresponding `PrometheusAgent` workload on the target spoke cluster.
+3. **Rollup on ManagedClusterAddOn**:
+   The hub aggregates all configuration statuses for a managed cluster into a single condition on the `ManagedClusterAddOn` resource:
+   - `type: MetricsConfigurationValid`
+   - `status: "True"` / `"False"`
+   - `reason: AllConfigurationsValid` / `InvalidConfigurations`
+4. **CRD Capability Probing**:
+   The validator queries the hub's OpenAPI schema to verify that the installed CRDs define `/status` subresources and `status.bindings`. If an older CRD without status bindings is installed, status writes are safely skipped without failing or logging error storms.
+5. **Zero External Dependencies**:
+   Validation uses standard Prometheus packages (`prometheus/prometheus/promql/parser`, `model`, `rulefmt`) already imported in the module tree.
+
+### Supported Validation Checks
+
+| Target Resource | Spec Field | Check Description | Error Reason |
+|-----------------|------------|-------------------|--------------|
+| `ScrapeConfig` | `spec.scrapeInterval`, `spec.scrapeTimeout` | Prometheus duration syntax (`5s`, `1m`, `2h`) | `InvalidDuration` |
+| `ScrapeConfig` | `spec.scrapeTimeout` > `spec.scrapeInterval` | Timeout cannot exceed interval | `TimeoutExceedsInterval` |
+| `ScrapeConfig` | `spec.relabelings[]`, `spec.metricRelabelings[]` | Regex syntax (`re2`), target/source labels, actions | `InvalidRelabelRegex`, `InvalidRelabelConfig` |
+| `ScrapeConfig` | `spec.staticConfigs[].targets[]` | Valid `host:port` or hostname | `InvalidTarget` |
+| `ScrapeConfig` | `spec.staticConfigs[].labels` | Prometheus metric label name and value compliance | `InvalidLabelName`, `InvalidLabelValue` |
+| `PrometheusRule` | `spec.groups[].rules[].expr` | PromQL syntax and abstract syntax tree | `InvalidRule` |
+| `PrometheusRule` | `spec.groups[].rules[].for`, `keep_firing_for` | Prometheus duration syntax | `InvalidDuration` |
+| `PrometheusRule` | `spec.groups[].rules[]` structure | `rulefmt.Parse` validation (alert/record presence, labels) | `MalformedRuleSpec`, `InvalidRule` |
+
+### Troubleshooting Runbook & Examples
+
+#### Example 1: Broken Regex in ScrapeConfig
+
+An administrator creates a `ScrapeConfig` with an unclosed bracket in a relabel rule regex:
+
+```yaml
+apiVersion: monitoring.rhobs/v1alpha1
+kind: ScrapeConfig
+metadata:
+  name: custom-app-metrics
+  namespace: open-cluster-management-observability
+  labels:
+    app.kubernetes.io/part-of: multicluster-observability-addon
+    app.kubernetes.io/component: platform-metrics-collector
+spec:
+  relabelings:
+    - action: keep
+      sourceLabels: [__name__]
+      regex: "[a-z" # INVALID: unclosed bracket
+```
+
+**Diagnosing the error on the Hub:**
+
+Check the `ScrapeConfig` status bindings:
+
+```bash
+kubectl get scrapeconfig custom-app-metrics -n open-cluster-management-observability -o yaml
+```
+
+Output:
+```yaml
+status:
+  bindings:
+  - group: monitoring.rhobs
+    resource: prometheusagents
+    namespace: cluster1
+    name: platform
+    conditions:
+    - type: Accepted
+      status: "False"
+      reason: InvalidRelabelRegex
+      message: "spec.relabelings[0].regex: error parsing regexp: missing closing ]: `[a-z`"
+      observedGeneration: 1
+```
+
+Check the aggregate health on the spoke's `ManagedClusterAddOn`:
+
+```bash
+kubectl get managedclusteraddon multicluster-observability-addon -n cluster1 -o jsonpath='{.status.conditions[?(@.type=="MetricsConfigurationValid")]}'
+```
+
+Output:
+```json
+{
+  "type": "MetricsConfigurationValid",
+  "status": "False",
+  "reason": "InvalidConfigurations",
+  "message": "1 of 1 metrics configuration resources are invalid: scrapeconfigs/custom-app-metrics (spec.relabelings[0].regex: InvalidRelabelRegex)"
+}
+```
+
+**Resolution:** Fix the regex in `custom-app-metrics` (e.g. `"[a-z]+"`); the controller immediately reconciles the resource, transitions `Accepted` to `True` with reason `AllChecksPassed`, and restores `MetricsConfigurationValid` to `True` on the `ManagedClusterAddOn`.
+
+#### Example 2: Invalid PromQL in PrometheusRule
+
+A user creates an alert rule with an invalid PromQL expression (empty metric selector or syntax error):
+
+```yaml
+apiVersion: monitoring.rhobs/v1
+kind: PrometheusRule
+metadata:
+  name: bad-cpu-alert
+  namespace: open-cluster-management-observability
+  labels:
+    app.kubernetes.io/part-of: multicluster-observability-addon
+    app.kubernetes.io/component: platform-metrics-collector
+spec:
+  groups:
+  - name: node-alerts
+    rules:
+    - alert: HighNodeCPU
+      expr: up{} > 1 # INVALID: empty selector syntax
+```
+
+**Diagnosing the error on the Hub:**
+
+```bash
+kubectl get prometheusrule bad-cpu-alert -n open-cluster-management-observability -o yaml
+```
+
+Output:
+```yaml
+status:
+  bindings:
+  - group: monitoring.rhobs
+    resource: prometheusagents
+    namespace: cluster1
+    name: platform
+    conditions:
+    - type: Accepted
+      status: "False"
+      reason: InvalidRule
+      message: "spec.groups[0].rules[0].expr: 1:4: parse error: unexpected \"}\""
+      observedGeneration: 1
+```
+
+**Resolution:** Correct the expression to `up > 1` or provide a valid label matcher `up{job="node-exporter"} > 1`.

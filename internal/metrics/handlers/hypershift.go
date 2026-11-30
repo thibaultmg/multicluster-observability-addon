@@ -16,6 +16,7 @@ import (
 	cooprometheusv1alpha1 "github.com/rhobs/obo-prometheus-operator/pkg/apis/monitoring/v1alpha1"
 	addoncfg "github.com/stolostron/multicluster-observability-addon/internal/addon/config"
 	"github.com/stolostron/multicluster-observability-addon/internal/metrics/config"
+	"github.com/stolostron/multicluster-observability-addon/internal/metrics/validation"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -273,7 +274,7 @@ func (h *Hypershift) federatedMetrics(scrapeConfigs []*cooprometheusv1alpha1.Scr
 		}
 
 		for _, query := range scrapeConfig.Spec.Params["match[]"] {
-			expr, err := parser.ParseExpr(query)
+			expr, err := validation.ParseExpr(query)
 			if err != nil {
 				return nil, fmt.Errorf("failed to parse query %s: %w", query, err)
 			}
@@ -309,7 +310,7 @@ func (h *Hypershift) rulesDependentMetrics(promRules []*prometheusv1.PrometheusR
 
 		for _, group := range promRule.Spec.Groups {
 			for _, rule := range group.Rules {
-				expr, err := parser.ParseExpr(rule.Expr.StrVal)
+				expr, err := validation.ParseExpr(rule.Expr.StrVal)
 				if err != nil {
 					return nil, fmt.Errorf("failed to parse query for rule named %q: %w", rule.Record, err)
 				}

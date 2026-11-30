@@ -63,6 +63,11 @@ $(CRD_DIR)/core.observatorium.io_observatoria.yaml:
 .PHONY: download-crds
 download-crds: $(CRD_DIR)/observability.openshift.io_clusterlogforwarders.yaml $(CRD_DIR)/opentelemetry.io_opentelemetrycollectors.yaml $(CRD_DIR)/opentelemetry.io_instrumentations.yaml $(CRD_DIR)/monitoring.rhobs_prometheusagents.yaml $(CRD_DIR)/monitoring.rhobs_scrapeconfigs.yaml $(CRD_DIR)/monitoring.rhobs_prometheusrules.yaml $(CRD_DIR)/core.observatorium.io_observatoria.yaml
 
+.PHONY: refresh-crds
+refresh-crds: ## Force redownload of deploy CRDs
+	@rm -f $(CRD_DIR)/monitoring.rhobs_prometheusagents.yaml $(CRD_DIR)/monitoring.rhobs_scrapeconfigs.yaml $(CRD_DIR)/monitoring.rhobs_prometheusrules.yaml
+	@$(MAKE) download-crds
+
 .PHONY: update-test-crds
 update-test-crds: ## Update test CRDs from pinned upstream releases and Go modules
 	./hack/update-test-crds.sh

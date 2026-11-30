@@ -18,6 +18,7 @@ import (
 	addoncfg "github.com/stolostron/multicluster-observability-addon/internal/addon/config"
 	addonctrl "github.com/stolostron/multicluster-observability-addon/internal/controllers/addon"
 	"github.com/stolostron/multicluster-observability-addon/internal/controllers/defaulthubstack"
+	"github.com/stolostron/multicluster-observability-addon/internal/controllers/metricsvalidation"
 	"github.com/stolostron/multicluster-observability-addon/internal/controllers/resourcecreator"
 	"github.com/stolostron/multicluster-observability-addon/internal/controllers/watcher"
 	tlshelper "github.com/stolostron/multicluster-observability-addon/pkg/util"
@@ -198,6 +199,19 @@ func runControllers(ctx context.Context, kubeConfig *rest.Config) error {
 
 	if err = defaulthubstack.SetupWithManager(sharedMgr, logger); err != nil {
 		return fmt.Errorf("unable to create COO hub resource controller: %w", err)
+	}
+
+	disableConfigValidation := os.Getenv("DISABLE_CONFIG_VALIDATION_CONTROLLER")
+	if disableConfigValidation == "" {
+		crdClient, crdErr := crdClientSet.NewForConfig(kubeConfig)
+		if crdErr != nil {
+			return fmt.Errorf("failed to create CRD client for metrics validation: %w", crdErr)
+		}
+		if err = metricsvalidation.SetupWithManager(sharedMgr, logger, crdClient); err != nil {
+			return fmt.Errorf("unable to create metrics validation controller: %w", err)
+		}
+	} else {
+		logger.Info("metrics configuration validation controller is disabled via DISABLE_CONFIG_VALIDATION_CONTROLLER")
 	}
 
 	go func() {

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strings"
 
 	cooprometheusv1alpha1 "github.com/rhobs/obo-prometheus-operator/pkg/apis/monitoring/v1alpha1"
@@ -28,6 +29,7 @@ type agentIndex struct {
 	inUseAgentNames            map[string]struct{}
 	placementNameCounts        map[string]int
 	cmaoOwnedAgentsByPlacement map[addonv1beta1.PlacementRef][]*cooprometheusv1alpha1.PrometheusAgent
+	userAgentsByPlacement      map[addonv1beta1.PlacementRef][]*cooprometheusv1alpha1.PrometheusAgent
 	userCoveredPlacements      map[addonv1beta1.PlacementRef]struct{}
 }
 
@@ -40,6 +42,7 @@ func newAgentIndex(cmao *addonv1beta1.ClusterManagementAddOn, items []cooprometh
 		inUseAgentNames:            make(map[string]struct{}),
 		placementNameCounts:        make(map[string]int),
 		cmaoOwnedAgentsByPlacement: make(map[addonv1beta1.PlacementRef][]*cooprometheusv1alpha1.PrometheusAgent),
+		userAgentsByPlacement:      make(map[addonv1beta1.PlacementRef][]*cooprometheusv1alpha1.PrometheusAgent),
 		userCoveredPlacements:      make(map[addonv1beta1.PlacementRef]struct{}),
 	}
 
@@ -52,7 +55,7 @@ func newAgentIndex(cmao *addonv1beta1.ClusterManagementAddOn, items []cooprometh
 		idx.placementNameCounts[placement.Name]++
 	}
 
-	userOwnedAgentNames := make(map[string]struct{})
+	userOwnedAgentsByName := make(map[string]*cooprometheusv1alpha1.PrometheusAgent)
 
 	for i := range items {
 		agent := &items[i]
@@ -63,7 +66,7 @@ func newAgentIndex(cmao *addonv1beta1.ClusterManagementAddOn, items []cooprometh
 
 		isCMAO := common.IsFullyOwnedByCMAO(agent, cmao)
 		if !isCMAO {
-			userOwnedAgentNames[agent.Name] = struct{}{}
+			userOwnedAgentsByName[agent.Name] = agent
 		}
 
 		refs, err := generatePlacementRefs(agent.Annotations[addoncfg.PlacementAnnotationKey])
@@ -78,6 +81,7 @@ func newAgentIndex(cmao *addonv1beta1.ClusterManagementAddOn, items []cooprometh
 			if isCMAO {
 				idx.cmaoOwnedAgentsByPlacement[ref] = append(idx.cmaoOwnedAgentsByPlacement[ref], agent)
 			} else {
+				idx.userAgentsByPlacement[ref] = append(idx.userAgentsByPlacement[ref], agent)
 				idx.userCoveredPlacements[ref] = struct{}{}
 			}
 		}
@@ -95,8 +99,11 @@ func newAgentIndex(cmao *addonv1beta1.ClusterManagementAddOn, items []cooprometh
 			if !isPrometheusAgentConfig(cfg) {
 				continue
 			}
-			if _, isUser := userOwnedAgentNames[cfg.Name]; isUser {
+			if uAgent, isUser := userOwnedAgentsByName[cfg.Name]; isUser {
 				idx.userCoveredPlacements[ref] = struct{}{}
+				if !slices.Contains(idx.userAgentsByPlacement[ref], uAgent) {
+					idx.userAgentsByPlacement[ref] = append(idx.userAgentsByPlacement[ref], uAgent)
+				}
 			}
 		}
 	}
@@ -108,6 +115,23 @@ func newAgentIndex(cmao *addonv1beta1.ClusterManagementAddOn, items []cooprometh
 // common.IsFullyOwnedByCMAO) referencing the given placement via the placement annotation.
 func (idx agentIndex) cmaoOwnedAgentsForPlacement(placement addonv1beta1.PlacementRef) []*cooprometheusv1alpha1.PrometheusAgent {
 	return idx.cmaoOwnedAgentsByPlacement[placement]
+}
+
+// agentsForPlacement returns all PrometheusAgents (CMAO-owned and user-owned) covering the given placement.
+func (idx agentIndex) agentsForPlacement(placement addonv1beta1.PlacementRef) []*cooprometheusv1alpha1.PrometheusAgent {
+	cmao := idx.cmaoOwnedAgentsByPlacement[placement]
+	user := idx.userAgentsByPlacement[placement]
+	if len(cmao) == 0 && len(user) == 0 {
+		return nil
+	}
+	res := make([]*cooprometheusv1alpha1.PrometheusAgent, 0, len(cmao)+len(user))
+	res = append(res, cmao...)
+	for _, a := range user {
+		if !slices.Contains(res, a) {
+			res = append(res, a)
+		}
+	}
+	return res
 }
 
 // isPlacementCoveredByUser reports whether a user-owned or user-configured PrometheusAgent for the
